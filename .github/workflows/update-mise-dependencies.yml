@@ -14,15 +14,16 @@ concurrency:
 
 jobs:
   update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.base.outputs.commit }}
       changed: ${{ steps.update.outputs.changed }}
     steps:
-      - name: Checkout default branch
+      - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: main
           persist-credentials: false
 
       - name: Record checked out commit
@@ -50,20 +51,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Verify updates
-        if: steps.update.outputs.changed == 'true'
-        run: mise run check:full
-
-      - name: Verify environment lockfiles
-        if: steps.update.outputs.changed == 'true'
-        run: |
-          mise -E ci-go118 install --locked
-          mise -E ci-go122 install --locked
-          mise -E ci-go123 install --locked
-          mise -E ci-lint install --locked
-          mise -E ci-stable install --locked
-
-      - name: Check diff
+      - name: Guard lockfile artifact paths
         if: steps.update.outputs.changed == 'true'
         shell: bash
         run: |
@@ -100,17 +88,19 @@ jobs:
 
   create-pull-request:
     needs: update
-    if: needs.update.outputs.changed == 'true'
+    if: github.ref == 'refs/heads/main' && needs.update.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    environment:
+      name: mise-dependency-updates
+      deployment: false
     permissions:
       actions: read
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
-      - name: Checkout default branch
+      - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: main
           persist-credentials: false
 
       - name: Download updated lockfiles
@@ -119,7 +109,7 @@ jobs:
           name: mise-lockfiles
           path: ${{ runner.temp }}/mise-lockfiles
 
-      - name: Install updated lockfiles
+      - name: Copy updated lockfiles and summarize version changes
         shell: bash
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/mise-lockfiles
@@ -128,17 +118,19 @@ jobs:
           set -euo pipefail
 
           if [[ "$(git rev-parse HEAD)" != "$EXPECTED_COMMIT" ]]; then
-            echo "::error::Default branch moved after the lockfiles were verified."
+            echo "::error::main moved after the lockfiles were generated."
             exit 1
           fi
 
-          for file in \
-            mise.lock \
-            mise.ci-go118.lock \
-            mise.ci-go122.lock \
-            mise.ci-go123.lock \
-            mise.ci-lint.lock \
-            mise.ci-stable.lock; do
+          lockfiles=(
+            mise.lock
+            mise.ci-go118.lock
+            mise.ci-go122.lock
+            mise.ci-go123.lock
+            mise.ci-lint.lock
+            mise.ci-stable.lock
+          )
+          for file in "${lockfiles[@]}"; do
             source="${ARTIFACT_DIR}/${file}"
             if [[ ! -f "$source" || -L "$source" ]]; then
               echo "::error::Downloaded lockfile is not a regular file: $file"
@@ -150,23 +142,27 @@ jobs:
             fi
             install -m 0644 -- "$source" "$file"
           done
+          python3 .github/scripts/mise-update-summary.py "${lockfiles[@]}" > "$RUNNER_TEMP/mise-pr-body.md"
 
-          mkdir -p "$RUNNER_TEMP/empty-git-hooks"
-          git config --global core.hooksPath "$RUNNER_TEMP/empty-git-hooks"
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MISE_UPDATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MISE_UPDATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Create pull request
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
-          base: ${{ github.event.repository.default_branch }}
+          token: ${{ steps.app-token.outputs.token }}
+          base: main
           branch: automation/mise-dependencies
           delete-branch: true
-          draft: always-true
+          sign-commits: true
           commit-message: Update mise dependencies
           title: Update mise dependencies
-          body: |
-            Updates mise tool lockfiles to releases that are at least seven days old.
-
-            The full Mise quality gate passed before this pull request was created.
-            Mark the pull request ready for review to run the full CI matrix.
+          body-path: ${{ runner.temp }}/mise-pr-body.md
           add-paths: |
             mise*.lock

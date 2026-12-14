@@ -1,2 +1,2 @@
 [tools]
-go = "{{vars.go_stable}}"
+go = { version = "{{vars.go_stable}}", minimum_release_age = "1d" }

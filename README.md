@@ -234,6 +234,28 @@ The GitHub Actions workflows use the same pinned tools and tasks, including Go
 Release preparation and the automated native-module tagging process are
 documented in [RELEASING.md](RELEASING.md).
 
+### Mise dependency updates
+
+The weekly update workflow runs only on `main` and opens pull requests that
+change only `mise*.lock`. The stable Go toolchain can be updated after one day;
+other tools use a seven-day delay. The Go compatibility test series and module
+dependencies (`go.mod` and `go.sum`) are not changed by this workflow.
+The normal PR CI validates the new tool versions.
+
+Before merging changes that enable the GitHub App workflow:
+
+1. Install a dedicated GitHub App on this repository only, with read/write
+   permissions for **Contents** and **Pull requests**.
+2. In **Settings → Environments**, create `mise-dependency-updates`. Use
+   **Selected branches and tags** to allow only the `main` branch, with no
+   required reviewers so scheduled runs can finish unattended.
+3. Set `MISE_UPDATE_APP_CLIENT_ID` as an environment variable and
+   `MISE_UPDATE_APP_PRIVATE_KEY` as an environment secret. Do not store the key
+   at repository or organization scope.
+
+The workflow uses the installation token to sign commits and open or update
+the PR so GitHub starts PR CI without manual approval.
+
 ## Contributing
 
 **slf4g** is an open source project by [echocat](https://echocat.org). So if you want to make this project even better, you can contribute to this project on [Github](https://github.com/echocat/slf4g) by [fork us](https://github.com/echocat/slf4g/fork).

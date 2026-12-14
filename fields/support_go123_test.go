@@ -15,7 +15,10 @@ import (
 func ExampleIter() {
 	fields := With("bar", 2).With("foo", 1)
 
-	for f := range Iter(fields) {
+	for f, err := range Iter(fields) {
+		if err != nil {
+			panic(err)
+		}
 		fmt.Println(f)
 	}
 
@@ -27,8 +30,12 @@ func ExampleIter() {
 func ExampleIter_withErrors() {
 	fields := With("bar", 2).With("foo", 1)
 
-	for f := range Iter(fields) {
-		fmt.Println(f)
+	for f, err := range Iter(fields) {
+		if err != nil {
+			fmt.Println(err)
+		} else {
+			fmt.Println(f)
+		}
 	}
 
 	// Output:
