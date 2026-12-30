@@ -134,28 +134,15 @@ func (instance *Handler) fieldsOfRecord(logger log.CoreLogger, record sdk.Record
 		keyPrefix = instance.fieldKeyPath.prefix()
 	}
 
-	vs := make(attrs, 2+numAttrs)
-	var i int
-	vs[i] = sdk.Attr{
-		Key:   fdsSpec.GetMessage(),
-		Value: sdk.StringValue(record.Message),
-	}
-	i++
+	vs := make(attrs, 2, 2+numAttrs)
+	vs[0].Key = fdsSpec.GetMessage()
+	vs[1].Key = fdsSpec.GetTimestamp()
+	record.Attrs(vs.appendAttr)
+	vs.merge(keyPrefix, 2)
 
-	vs[i] = sdk.Attr{
-		Key:   fdsSpec.GetTimestamp(),
-		Value: sdk.TimeValue(record.Time),
-	}
-	i++
-
-	record.Attrs(func(v sdk.Attr) bool {
-		vs[i] = sdk.Attr{
-			Key:   keyPrefix + v.Key,
-			Value: v.Value,
-		}
-		i++
-		return true
-	})
+	// Record metadata takes precedence over attributes with the same keys.
+	vs[0].Value = sdk.StringValue(record.Message)
+	vs[1].Value = sdk.TimeValue(record.Time)
 
 	return fields.NewLineage(vs, instance.fields())
 }
