@@ -46,8 +46,10 @@ func resolvedValueOf(value sdk.Value) sdk.Value {
 	}
 	newFrame := func(value sdk.Value, parentIndex int) frame {
 		originalGroup := value.Group()
-		group := make([]sdk.Attr, len(originalGroup))
-		copy(group, originalGroup)
+		group := make(attrs, 0, len(originalGroup))
+		for _, attr := range originalGroup {
+			group.appendAttr(attr)
+		}
 		return frame{group: group, parentIndex: parentIndex}
 	}
 
@@ -101,6 +103,44 @@ func (instance attrs) Len() (result int) {
 }
 
 func (instance *attrs) add(keyPrefix string, vs ...sdk.Attr) {
+	start := len(*instance)
+	for _, v := range vs {
+		instance.appendAttr(v)
+	}
+	instance.merge(keyPrefix, start)
+}
+
+func (instance *attrs) appendAttr(v sdk.Attr) bool {
+	pending := []sdk.Attr{v}
+	for len(pending) > 0 {
+		last := len(pending) - 1
+		attr := pending[last]
+		pending = pending[:last]
+
+		if attr.Key == "" {
+			attr.Value = attr.Value.Resolve()
+			if attr.Equal(sdk.Attr{}) {
+				continue
+			}
+			if attr.Value.Kind() == sdk.KindGroup {
+				group := attr.Value.Group()
+				// Push in reverse so inline children retain their original order.
+				for i := len(group) - 1; i >= 0; i-- {
+					pending = append(pending, group[i])
+				}
+				continue
+			}
+		}
+		*instance = append(*instance, attr)
+	}
+	return true
+}
+
+// Merge the appended attributes in place, keeping each key's first position and last value.
+func (instance *attrs) merge(keyPrefix string, start int) {
+	all := *instance
+	vs := all[start:]
+	*instance = all[:start]
 	var indexes map[string]int
 	if len(vs) >= indexedAttrsThreshold {
 		indexes = make(map[string]int, len(*instance)+len(vs))
@@ -111,6 +151,11 @@ func (instance *attrs) add(keyPrefix string, vs ...sdk.Attr) {
 		}
 	}
 	for _, v := range vs {
+		// A group that resolves to nothing must not replace an earlier value.
+		v.Value = resolvedValueOf(v.Value)
+		if v.Value.Kind() == sdk.KindGroup && len(v.Value.Group()) == 0 {
+			continue
+		}
 		nv := sdk.Attr{
 			Key:   keyPrefix + v.Key,
 			Value: v.Value,
@@ -137,4 +182,5 @@ func (instance *attrs) add(keyPrefix string, vs ...sdk.Attr) {
 			*instance = append(*instance, nv)
 		}
 	}
+	clear(all[len(*instance):])
 }

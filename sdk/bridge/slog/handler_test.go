@@ -218,6 +218,30 @@ func TestHandler_eventOfRecord(t *testing.T) {
 			},
 		},
 		{
+			"inlineGroupsAndEmptyAttrs",
+			(&Handler{}).WithGroup("g").WithAttrs(attrs{
+				{},
+				sdk.String("inner", "old"),
+				sdk.Group("", sdk.String("inner", "val")),
+				sdk.Group("empty"),
+				sdk.Any("inner", emptyGroupLogValuer{}),
+				sdk.Group("onlyZero", sdk.Attr{}),
+			}).(*Handler),
+			attrs{
+				{},
+				sdk.Group("", sdk.Any("", nestedGroupLogValuer(1))),
+				sdk.Group("nested", sdk.Attr{}),
+				sdk.Any("empty", emptyGroupLogValuer{}),
+			},
+			level.Fatal,
+			map[string]any{
+				"timestamp": aTime,
+				"message":   "aMessage",
+				"g.inner":   "val",
+				"g.nested":  "resolved",
+			},
+		},
+		{
 			"recordLogValuer",
 			&Handler{},
 			attrs{
@@ -364,6 +388,27 @@ func TestHandler_eventOfRecord_withErrorInLevel(t *testing.T) {
 	assert.ToBeNil(t, actual)
 }
 
+func TestHandler_fieldsOfRecord_duplicateKeys(t *testing.T) {
+	record := sdk.Record{Time: time.Unix(123, 0), Message: "msg"}
+	record.AddAttrs(
+		sdk.String("k", "old"), sdk.String("other", "second"), sdk.String("k", "new"),
+		sdk.String("message", "ignored"), sdk.String("timestamp", "ignored"),
+	)
+
+	actual := (&Handler{}).fieldsOfRecord(recording.NewCoreLogger(), record)
+	value, exists := actual.Get("k")
+	assert.ToBeEqual(t, true, exists)
+	assert.ToBeEqual(t, "new", value)
+
+	var values []any
+	err := actual.ForEach(func(_ string, value any) error {
+		values = append(values, value)
+		return nil
+	})
+	assert.ToBeNoError(t, err)
+	assert.ToBeEqual(t, []any{"msg", record.Time, "new", "second"}, values)
+}
+
 func TestHandler_levelOfRecord(t *testing.T) {
 	aLevelMapper := &testingLevelMapper{func(v sdk.Level) (level.Level, error) {
 		switch v {
@@ -438,6 +483,30 @@ func TestHandler_WithAttrs(t *testing.T) {
 		sdk.Int("foo.bar", 2),
 		sdk.Int("foo.xyz", 666),
 	}, actualC.attrs)
+}
+
+func TestHandler_WithAttrs_releasesReplacedValues(t *testing.T) {
+	instance := (&Handler{}).WithAttrs(attrs{
+		sdk.String("id", "first"), sdk.Any("id", []byte("discarded")), sdk.String("id", "last"),
+	}).(*Handler)
+
+	assert.ToBeEqual(t, attrs{sdk.String("id", "last")}, instance.attrs)
+	for _, discarded := range instance.attrs[len(instance.attrs):cap(instance.attrs)] {
+		assert.ToBeEqual(t, sdk.Attr{}, discarded)
+	}
+}
+
+func TestHandler_WithAttrs_deepInlineGroups(t *testing.T) {
+	first, last := sdk.Int("first", 1), sdk.Int("last", 2)
+	inner := sdk.Group("", first, sdk.Attr{}, last)
+	for i := 0; i < 20_000; i++ {
+		inner = sdk.Group("", inner)
+	}
+	instance := (&Handler{}).WithAttrs(attrs{sdk.Group("group", inner)}).(*Handler)
+
+	value, exists := instance.fields().Get("group")
+	assert.ToBeEqual(t, true, exists)
+	assert.ToBeEqual(t, []sdk.Attr{first, last}, value)
 }
 
 func TestHandler_fields_deepLineage(t *testing.T) {
